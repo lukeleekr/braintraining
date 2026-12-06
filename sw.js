@@ -1,8 +1,8 @@
 const prefix='mind-arcade-shell-'+new URL(self.registration.scope).pathname+'-';
-const name=prefix+'v1';
-const urls=['./','./index.html','./style.css','./deck.js','./app.js','./manifest.webmanifest','./assets/drawer.webp','./assets/paperclip.webp','./assets/icon-180.png','./assets/icon-192.png','./assets/icon-512.png'];
+const name=prefix+'c04190e4d9688052';
+const urls=['./','./index.html','./style.css','./deck.js','./arcade.js','./assets/cards.webp','./assets/scene.webp','./assets/digits.webp','./assets/vault.webp','./assets/rotate.webp','./assets/fusion.webp','./app.js','./manifest.webmanifest','./assets/drawer.webp','./assets/paperclip.webp','./assets/icon-180.png','./assets/icon-192.png','./assets/icon-512.png'];
 self.addEventListener('install',event=>{
- event.waitUntil(caches.open(name).then(cache=>cache.addAll(urls)));
+ event.waitUntil(caches.open(name).then(cache=>cache.addAll(urls.map(u=>new Request(new URL(u,self.registration.scope),{cache:'reload'})))).then(()=>self.skipWaiting()));
 });
 self.addEventListener('activate',event=>{
  event.waitUntil((async()=>{
