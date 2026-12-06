@@ -1,3 +1,4 @@
+import {watchUpdates} from './updates.js';
 import {games,startGame,lobby,roundView,writeField,play,gameRecord} from './arcade.js';
 import {cards,objects} from './deck.js';
 
@@ -252,8 +253,4 @@ main.addEventListener('click',e=>{
 });
 window.addEventListener('hashchange',()=>{draw();window.scrollTo(0,0);main.focus({preventScroll:true});});
 draw();
-if('serviceWorker' in navigator){
- navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
-  document.querySelector('#offline').textContent='오프라인 실행 준비됨';
- }).catch(()=>{document.querySelector('#offline').textContent='온라인으로 실행 중';});
-}
+watchUpdates();
