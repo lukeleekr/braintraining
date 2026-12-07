@@ -79,6 +79,63 @@ export function startGame(id,level){
  case 'fusion':return {...base,pair:take(materials,2),place:settings[rand(settings.length)],traits:['',''],concept:'',use:''};
  }
 }
+const inRange=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
+const strings=values=>Array.isArray(values)&&values.every(v=>typeof v==='string');
+const cardIds=values=>Array.isArray(values)&&values.every(v=>inRange(v,0,51))&&new Set(values).size===values.length;
+
+function validQuiz(s,completed){
+ const rotate=s.id==='rotate', count=rotate?4:3;
+ if(!Array.isArray(s.qs)||s.qs.length!==count||!inRange(s.i,0,count-1))return false;
+ const answered=s.chosen!==undefined, seen=s.i+(answered?1:0);
+ if(completed&&seen!==count)return false;
+ if(answered&&!inRange(s.chosen,0,3))return false;
+ if(!Array.isArray(s.hits)||s.hits.length!==seen||!s.hits.every(hit=>typeof hit==='boolean'))return false;
+ const responses=s.responses===undefined?[]:s.responses;
+ if(!Array.isArray(responses)||responses.length!==seen||!responses.every(i=>inRange(i,0,3)))return false;
+ if(answered&&s.chosen!==responses[s.i])return false;
+ if(rotate){
+  if(s.n!==3+s.level||s.phase!=='play')return false;
+ }else{
+  if(!Array.isArray(s.board)||s.board.length!==4+2*s.level)return false;
+  if(!s.board.every(c=>c&&inRange(c.pos,0,8)&&inRange(c.item,0,items.length-1)&&inRange(c.color,0,colors.length-1)))return false;
+ }
+ return s.qs.every((q,i)=>{
+  if(!q||!strings(q.opts)||q.opts.length!==4||!q.opts.includes(q.answer))return false;
+  if(i<seen&&s.hits[i]!==(q.opts[responses[i]]===q.answer))return false;
+  if(!rotate)return typeof q.q==='string';
+  return inRange(q.turns,1,3)&&[q.ref,...q.opts].every(bits=>typeof bits==='string'&&bits.length===s.n*s.n&&/^[01]+$/.test(bits));
+ });
+}
+
+// Saved rounds are used both for resuming play and for rendering a finished result.
+export function isValidRound(id,s,completed=false){
+ if(!s||s.id!==id||!inRange(s.level,0,2)||typeof s.draft!=='string')return false;
+ if(!['study','play'].includes(s.phase)||(completed&&s.phase!=='play'))return false;
+ const count=4+s.level*2;
+ switch(id){
+ case 'cards':
+  return cardIds(s.pool)&&s.pool.length===count+4&&cardIds(s.target)&&s.target.length===count
+   &&cardIds(s.picked)&&s.picked.length<=count&&(!completed||s.picked.length===count)
+   &&[...s.target,...s.picked].every(v=>s.pool.includes(v));
+ case 'digits':
+  return strings(s.target)&&s.target.length===count&&s.target.every(v=>/^\d$/.test(v))
+   &&inRange(s.i,0,count-1)&&(!completed||(s.draft.length===count&&/^\d+$/.test(s.draft)));
+ case 'rotate':
+ case 'scene':return validQuiz(s,completed);
+ case 'vault':{
+  const width=3+s.level;
+  const code=v=>typeof v==='string'&&v.length===width&&/^\d+$/.test(v)&&new Set(v).size===width;
+  if(s.phase!=='play'||!code(s.secret)||!Array.isArray(s.guesses)||s.guesses.length>8+s.level)return false;
+  if(!s.guesses.every(g=>g&&code(g.value)&&inRange(g.exact,0,width)&&inRange(g.misplaced,0,width-g.exact)))return false;
+  return completed===(s.guesses.length===8+s.level||s.guesses.at(-1)?.value===s.secret);
+ }
+ case 'fusion':
+  return s.phase==='play'&&strings(s.pair)&&s.pair.length===2&&typeof s.place==='string'
+   &&strings(s.traits)&&s.traits.length===2&&typeof s.concept==='string'&&typeof s.use==='string'
+   &&(!completed||[...s.traits,s.concept,s.use].every(v=>v.trim()));
+ default:return false;
+ }
+}
 export function lobby(id){
  const g=games[id];
  return panel('<span class="eyebrow">'+g.code+'</span><h2>'+(g.levels?'난이도 선택':'이번 발명 과제')+'</h2>'+(g.levels?'<div class="difficulty">'+g.levels.map((val,i)=>'<button class="choice" data-game-action="start" data-index="'+i+'"><b>'+levels[i]+'</b><small>'+val+'</small></button>').join('')+'</div>':action('start','재료 두 가지 뽑기 →'))+(id==='vault'?'<p class="small">0으로 시작할 수 있고 같은 숫자는 두 번 쓰이지 않아요. 예를 들어 정답이 042이고 024를 넣었다면, 제자리 1개와 다른 자리 2개예요.</p>':'')+(id==='scene'?'<p class="small">《데블스 플랜》의 그림 기억 미션에서 착안해 매번 다른 진열대를 만들었어요.</p>':''));
@@ -94,12 +151,12 @@ function shape(bits,n){
  return '<span class="pixelshape" style="--n:'+n+'" role="img" aria-label="도형, 위에서부터 '+rows.join(', ')+'">'+[...bits].map(v=>'<i class="'+(v==='1'?'filled':'')+'"></i>').join('')+'</span>';
 }
 const turnLabel=q=>q.turns===3?'반시계 방향 90°':q.turns===2?'180°':'시계 방향 90°';
-function quizBody(s,rot){
+function quizBody(s,rot,esc){
  const q=s.qs[s.i],answered=s.chosen!==undefined;
- const title=rot?turnLabel(q)+' 돌린 그림은?':q.q;
- const opts=q.opts.map((v,i)=>'<button class="choice qoption" data-game-action="answer" data-index="'+i+'" '+(answered?'disabled':'')+' '+(answered&&v===q.answer?'data-correct="yes"':'')+'>'+ (rot?shape(v,s.n)+'<span>보기 '+(i+1)+'</span>':v)+'</button>').join('');
- const answer=rot?'보기 '+(q.opts.indexOf(q.answer)+1):q.answer;
- return '<p class="eyebrow">'+(s.i+1)+' / '+s.qs.length+'</p><h2>'+title+'</h2>'+(rot?'<div class="reference">'+shape(q.ref,s.n)+'<span>기준 도형</span></div>':'')+'<div class="'+(rot?'rotate-options':'quiz-options')+'">'+opts+'</div>'+(answered?'<p class="answer" role="status">'+(s.hits[s.i]?'맞았어요.':'정답은 '+answer+'예요.')+'</p>'+action('advance',s.i+1===s.qs.length?'결과 보기':'다음 문제 →'):'');
+ const title=rot?turnLabel(q)+' 돌린 그림은?':esc(q.q);
+ const opts=q.opts.map((v,i)=>'<button class="choice qoption" data-game-action="answer" data-index="'+i+'" '+(answered?'disabled':'')+' '+(answered&&v===q.answer?'data-correct="yes"':'')+'>'+ (rot?shape(v,s.n)+'<span>보기 '+(i+1)+'</span>':esc(v))+'</button>').join('');
+ const answer=rot?'보기 '+(q.opts.indexOf(q.answer)+1):esc(q.answer);
+ return '<p class="eyebrow">'+(s.i+1)+' / '+s.qs.length+'</p><h2>'+title+'</h2>'+(rot?'<div class="reference">'+shape(q.ref,s.n)+'<span>기준 도형</span></div>':'')+'<div class="'+(rot?'rotate-options':'quiz-options')+'">'+opts+'</div>'+(answered?'<p class="answer" role="status">'+(s.hits[s.i]?'맞았어요.':'정답 · '+answer)+'</p>'+action('advance',s.i+1===s.qs.length?'결과 보기':'다음 문제 →'):'');
 }
 function guessLog(s){
  return s.guesses.length?'<ol class="guesses">'+s.guesses.map(g=>'<li><b>'+g.value+'</b>　제자리 '+g.exact+' · 다른 자리 '+g.misplaced+'</li>').join('')+'</ol>':'';
@@ -114,12 +171,12 @@ export function roundView(s,esc){
   else body='<h2>기억한 순서대로 고르세요</h2><p>선택 '+s.picked.length+' / '+n+'장</p><div class="cardrack recalled">'+(s.picked.map(cardHtml).join('')||'<span>첫 카드를 고르세요.</span>')+'</div><div class="cardrack pool">'+s.pool.map((v,i)=>'<button aria-label="'+playingName(v)+' 선택" data-game-action="pick" data-index="'+i+'" '+(s.picked.includes(v)||s.picked.length===n?'disabled':'')+'>'+cardHtml(v)+'</button>').join('')+'</div><div class="actions">'+action('undo','한 장 되돌리기',true,!s.picked.length)+action('finish','순서 확인',false,s.picked.length!==n)+'</div>';
   break;}
  case 'digits':body=s.phase==='study'?'<p class="eyebrow">숫자 '+(s.i+1)+' / '+s.target.length+'</p><div class="digit-now">'+s.target[s.i]+'</div>'+action('step',s.i+1===s.target.length?'숫자 가리기':'다음 숫자 →'):entry(s,s.target.length,'마지막부터 거꾸로 '+s.target.length+'자리',esc);break;
- case 'scene':body=s.phase==='study'?'<h2>물건 · 위치 · 표시색</h2>'+boardHtml(s.board)+action('cover','진열대 가리기'):quizBody(s,false);break;
- case 'rotate':body=quizBody(s,true);break;
+ case 'scene':body=s.phase==='study'?'<h2>물건 · 위치 · 표시색</h2>'+boardHtml(s.board)+action('cover','진열대 가리기'):quizBody(s,false,esc);break;
+ case 'rotate':body=quizBody(s,true,esc);break;
  case 'vault':body='<h2>남은 추측 '+(8+s.level-s.guesses.length)+'번</h2><p class="small">제자리 = 숫자와 위치가 일치　·　다른 자리 = 숫자만 일치</p>'+guessLog(s)+entry(s,s.secret.length,'서로 다른 숫자 '+s.secret.length+'자리',esc);break;
  case 'fusion':{
   const field=(id,label,val,max)=>'<label for="'+id+'">'+label+'</label><textarea rows="2" id="'+id+'" data-game-field="'+id+'" maxlength="'+max+'" required>'+esc(val)+'</textarea>';
-  body='<span class="eyebrow">두 재료</span><h2>'+s.pair.join(' ＋ ')+'</h2><p>사용할 곳 · '+s.place+'</p><form id="arcade-form">'+field('trait0',s.pair[0]+'에서 빌릴 특징',s.traits[0],160)+field('trait1',s.pair[1]+'에서 빌릴 특징',s.traits[1],160)+field('concept','두 특징을 합친 발명품',s.concept,300)+field('use','이 장소에서 누가 어떻게 쓰나요?',s.use,500)+'<p id="gameError" class="error" role="status"></p><button class="btn">발명 기록 저장</button></form>';break;}
+  body='<span class="eyebrow">두 재료</span><h2>'+s.pair.map(esc).join(' ＋ ')+'</h2><p>사용할 곳 · '+esc(s.place)+'</p><form id="arcade-form">'+field('trait0',esc(s.pair[0])+'에서 빌릴 특징',s.traits[0],160)+field('trait1',esc(s.pair[1])+'에서 빌릴 특징',s.traits[1],160)+field('concept','두 특징을 합친 발명품',s.concept,300)+field('use','이 장소에서 누가 어떻게 쓰나요?',s.use,500)+'<p id="gameError" class="error" role="status"></p><button class="btn">발명 기록 저장</button></form>';break;}
  }
  return panel(body);
 }
@@ -174,10 +231,10 @@ export function gameRecord(r,esc){
  }else if(s.id==='vault'){
   content='<h2>'+(s.guesses.at(-1).value===s.secret?s.guesses.length+'번 만에 금고를 열었어요':'이번 금고의 번호는 '+s.secret)+'</h2><p>비밀번호　<b>'+s.secret+'</b></p>'+guessLog(s);
  }else if(s.id==='fusion'){
-  content='<h2>'+esc(s.concept)+'</h2><p>'+s.pair.join(' ＋ ')+' · '+s.place+'</p>'+list(s.traits.map((v,i)=>s.pair[i]+' · '+esc(v)))+'<p>'+esc(s.use)+'</p>';
+  content='<h2>'+esc(s.concept)+'</h2><p>'+s.pair.map(esc).join(' ＋ ')+' · '+esc(s.place)+'</p>'+list(s.traits.map((v,i)=>esc(s.pair[i])+' · '+esc(v)))+'<p>'+esc(s.use)+'</p>';
  }else{
   const rot=s.id==='rotate';
-  const review=s.qs.map((q,i)=>rot?'<li><b>'+(i+1)+'번 · '+turnLabel(q)+'</b><div class="figure-review">'+[q.ref,q.opts[s.responses[i]],q.answer].map((v,j)=>'<span>'+shape(v,s.n)+'<small>'+['기준','내 답','정답'][j]+'</small></span>').join('')+'</div></li>':'<li>'+q.q+'<br><b>정답 '+q.answer+'</b> · 내 답 '+q.opts[s.responses[i]]+'</li>').join('');
+  const review=s.qs.map((q,i)=>rot?'<li><b>'+(i+1)+'번 · '+turnLabel(q)+'</b><div class="figure-review">'+[q.ref,q.opts[s.responses[i]],q.answer].map((v,j)=>'<span>'+shape(v,s.n)+'<small>'+['기준','내 답','정답'][j]+'</small></span>').join('')+'</div></li>':'<li>'+esc(q.q)+'<br><b>정답 '+esc(q.answer)+'</b> · 내 답 '+esc(q.opts[s.responses[i]])+'</li>').join('');
   content='<h2>'+s.qs.length+'문제 중 '+s.hits.filter(Boolean).length+'문제 정답</h2><details><summary>문제 다시 보기</summary>'+(rot?'':boardHtml(s.board))+'<ol>'+review+'</ol></details>';
  }
  return '<span class="eyebrow">'+g.code+(g.levels?' · '+levels[s.level]:'')+'</span>'+content;

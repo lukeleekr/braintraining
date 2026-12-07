@@ -9,3 +9,5 @@ footer{padding:20px 0 max(20px,env(safe-area-inset-bottom));border-top:1px solid
 @media(max-width:600px){.catalog{grid-template-columns:1fr;gap:10px}.catalog .gamecard{display:grid;grid-template-columns:28% 1fr;border-radius:12px}.catalog .art{height:100%;max-height:none;aspect-ratio:auto;object-fit:cover}.catalog .gamecopy{padding:13px}.catalog h2{font-size:22px;margin:3px 0}.catalog .gamecopy p{font-size:13px;line-height:1.45;margin:0}.catalog .cardfoot{border:0;padding-top:5px;font-size:12px;min-height:21px}.catalog .arrow{height:18px;width:18px}.catalog .arrow:after{width:5px;height:5px}.catalog .eyebrow{font-size:9px}.filter{padding:7px 11px;font-size:13px}.rotate-options{grid-template-columns:repeat(2,minmax(0,1fr))}.playing{min-width:37px;height:54px;font-size:17px}.difficulty{gap:5px}}
 
 .update-notice{padding:12px 18px;background:#e4e8d9;text-align:center}.update-notice .secondary{margin-left:8px}footer{align-items:center;flex-wrap:wrap}footer .source{font-size:12px}
+
+#retry-save[hidden]{display:none}

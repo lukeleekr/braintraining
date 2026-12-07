@@ -1,6 +1,6 @@
 const prefix='mind-arcade-shell-'+new URL(self.registration.scope).pathname+'-';
-const name=prefix+'3651213c3e8b23da';
-const urls=['./','./index.html','./style.css','./deck.js','./arcade.js','./assets/cards.webp','./assets/scene.webp','./assets/digits.webp','./assets/vault.webp','./assets/rotate.webp','./assets/fusion.webp','./app.js','./updates.js','./update/index.html','./update/app.js','./update/style.css','./manifest.webmanifest','./assets/drawer.webp','./assets/paperclip.webp','./assets/icon-180.png','./assets/icon-192.png','./assets/icon-512.png'];
+const name=prefix+'d14ba0f7a502f26b';
+const urls=['./','./index.html','./style.css','./deck.js','./arcade.js','./assets/cards.webp','./assets/scene.webp','./assets/digits.webp','./assets/vault.webp','./assets/rotate.webp','./assets/fusion.webp','./app.js','./storage.js','./updates.js','./update/index.html','./update/app.js','./update/style.css','./manifest.webmanifest','./assets/drawer.webp','./assets/paperclip.webp','./assets/icon-180.png','./assets/icon-192.png','./assets/icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(name).then(cache=>cache.addAll(urls.map(u=>new Request(new URL(u,self.registration.scope),{cache:'reload'})))).then(()=>self.skipWaiting()));
 });
@@ -12,7 +12,12 @@ self.addEventListener('activate',event=>{
  })());
 });
 self.addEventListener('message',event=>{
- if(event.data?.type==='mind-arcade-build')event.ports[0]?.postMessage({build:name.slice(prefix.length)});
+ if(event.data?.type!=='mind-arcade-build')return;
+ // Older game pages reload on any new fingerprint, even after a failed save.
+ // Their dedicated recovery page can still verify the build and return home.
+ const path=event.source?.url && new URL(event.source.url).pathname;
+ const canReport=event.data.protocol===2||path===repairPath||path===repairPath+'index.html';
+ event.ports[0]?.postMessage({build:canReport?name.slice(prefix.length):null});
 });
 const root=new URL(self.registration.scope);
 const homePaths=new Set([root.pathname,new URL('index.html',root).pathname]);

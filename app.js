@@ -1,40 +1,71 @@
 import {watchUpdates} from './updates.js';
+import {createStore, decode, storageKey} from './storage.js';
 import {games,startGame,lobby,roundView,writeField,play,gameRecord} from './arcade.js';
 import {cards,objects} from './deck.js';
 
-const key='mind-arcade-v1';
 const intervals=[1,3,7,14,30];
 const main=document.querySelector('main');
-const defaults=()=>({custom:[],pairDraft:'',rounds:{},schedule:{},memory:null,creative:null,history:[]});
-function read(){
-  const warning=document.querySelector('#storage-warning');
-  try {
-   const raw=localStorage.getItem(key);
-   if(!raw)return defaults();
-   let data;
-   try {data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))throw Error();}
-   catch {
-    localStorage.setItem(key+'-recovery-'+Date.now(),raw);
-    warning.textContent='이전 기록을 읽지 못해 원본을 이 기기에 따로 보관했어요.';
-    warning.hidden=false;return defaults();
-   }
-   const loaded={...defaults(),...data};
-   const ids=new Set([...cards,...loaded.custom].map(c=>c.id)),m=loaded.memory;
-   if(m&&(!Array.isArray(m.ids)||!Array.isArray(m.fresh)||!Array.isArray(m.queue)||!m.queue[m.i]||![...m.ids,...m.fresh,...m.queue].every(id=>ids.has(id)))){
-    loaded.memory=null;warning.textContent='저장한 연습에 현재 카드 목록에서 찾을 수 없는 단어가 있어요. 기록을 보존하고 새 연습을 준비했어요.';warning.hidden=false;
-   }
-   if(loaded.creative&&!loaded.creative.notes){
-    const c=loaded.creative;c.notes=c.ideas.map((_,i)=>i===c.pick?c.detail||'':'');
-   }
-   return loaded;
-  }catch {warning.hidden=false;return defaults();}
+const warning=document.querySelector('#storage-warning');
+const warningText=document.createElement('span');
+const retrySave=document.createElement('button');
+retrySave.id='retry-save';
+retrySave.type='button';
+retrySave.className='secondary';
+retrySave.textContent='저장 다시 시도';
+warning.replaceChildren(warningText, ' ', retrySave);
+const store=createStore(() => localStorage);
+let dirty=false;
+let storageNote='';
+let state=read() ?? decode(null).state;
+
+function showStorageStatus() {
+ const note=dirty?'최근 변경 사항을 아직 저장하지 못했어요. 이 화면을 닫거나 새로고침하면 잃을 수 있어요.':storageNote;
+ warningText.textContent=note;
+ retrySave.hidden=!dirty;
+ warning.hidden=!note;
 }
-let state=read();
-function save(){
-  try {localStorage.setItem(key,JSON.stringify(state));}
-  catch {document.querySelector('#storage-warning').hidden=false;}
+function read() {
+ try {
+  const loaded=store.read();
+  storageNote=loaded.damaged?'일부 기록의 저장 형식을 읽을 수 없어요. 읽을 수 있는 항목을 표시하고, 다음 저장 전에 원본을 따로 보관해요.':'';
+  showStorageStatus();
+  return loaded.state;
+ } catch {
+  storageNote='기기의 기록을 읽지 못했어요.';
+  showStorageStatus();
+  // A transient read failure must not replace a previously loaded session.
+  return null;
+ }
 }
-window.addEventListener('storage',e=>{if(e.key===key){state=read();draw();}});
+function save() {
+ const wasDirty=dirty;
+ try {
+  state=store.write(state);
+  storageNote='';
+  dirty=false;
+ } catch { dirty=true; }
+ if (dirty!==wasDirty || (!dirty && !warning.hidden)) showStorageStatus();
+ if (dirty!==wasDirty) window.dispatchEvent(new Event('mind-arcade-savechange'));
+ return !dirty;
+}
+retrySave.addEventListener('click',()=>{
+ if (save() && at().startsWith('result/')) { draw(); main.focus({preventScroll:true}); }
+});
+window.addEventListener('storage',e=>{
+ if (!dirty && (e.key===storageKey || e.key===null)) {
+  const loaded=read();
+  if (loaded) {
+   state=loaded;
+   const active=document.activeElement;
+   draw();
+   const target=active?.id && document.getElementById(active.id);
+   if (target && main.contains(target) && !target.disabled) {
+    target.focus({preventScroll:true});
+    if (active.selectionStart!=null) target.setSelectionRange(active.selectionStart, active.selectionEnd);
+   }
+  }
+ }
+});
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=s=>s.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,'').trim();
 function day(offset=0){
@@ -131,7 +162,7 @@ function addPairs(){
   pending.push({id:'my:'+crypto.randomUUID(),cue,answers});known.add(norm(cue));
  }
  if(!pending.length){message('custommsg','추가할 새 단어가 없어요.');return;}
- state.custom.push(...pending);state.pairDraft='';save();draw();const d=main.querySelector('details');d.open=true;message('custommsg',pending.length+'개를 저장했어요.');
+ state.custom.push(...pending);state.pairDraft='';const saved=save();draw();const d=main.querySelector('details');d.open=true;message('custommsg',saved?pending.length+'개를 저장했어요.':'단어를 추가했어요. 기기에 저장하려면 다시 시도해 주세요.');
 }
 function creative(){
  const s=state.creative;
@@ -154,7 +185,7 @@ function history(){
 }
 function result(id){
  const r=state.history.find(v=>v.id===id);if(!r)return history();
- return page('이번 게임 기록','', '<section class="panel '+(r.type==='creative'?'warm':'focuspanel')+'">'+record(r)+'</section><div class="actions"><a class="btn" href="#home">게임 목록으로</a><a class="secondary" href="#'+r.type+'">한 판 더</a></div>');
+ return page('이번 게임 기록',dirty?'최근 변경 사항이 아직 이 기기에 저장되지 않았어요. 아래에서 저장을 다시 시도해 주세요.':'', '<section class="panel '+(r.type==='creative'?'warm':'focuspanel')+'">'+record(r)+'</section><div class="actions"><a class="btn" href="#home">게임 목록으로</a><a class="secondary" href="#'+r.type+'">한 판 더</a></div>');
 }
 function research(){
  return page('연구 노트','게임에서 연습하는 과제와 실험에서 확인된 효과를 구분해 읽을 수 있어요.',
@@ -174,10 +205,19 @@ function draw(){
 }
 function message(id,text){document.getElementById(id).textContent=text;}
 function update(){
+ const previous=document.activeElement?.dataset;
  save();draw();
  if(at()==='memory'){
   const field=main.querySelector('#answer, [data-action="nextMemory"], [data-action="cover"]');
   field?.focus({preventScroll:true});
+ } else if (Object.hasOwn(games,at())) {
+  const actions=[...main.querySelectorAll('[data-game-action]:not(:disabled)')];
+  const repeat=actions.find(el=>el.dataset.gameAction===previous?.gameAction && el.dataset.index===previous?.index);
+  const finish=actions.find(el=>el.dataset.gameAction==='finish');
+  const next=main.querySelector('[data-game-field]:not(:disabled)') || repeat || finish || actions[0];
+  next?.focus({preventScroll:true});
+ } else if (at()==='creative') {
+  main.querySelector('#ideaText, [data-pick]')?.focus({preventScroll:true});
  }
 }
 function end(r){save();go('result/'+r.id);}
@@ -210,7 +250,12 @@ function gameAction(act,index){
  if(act==='start'){if(!state.rounds[id])state.rounds[id]=startGame(id,index??0);update();return;}
  const s=state.rounds[id];if(!s)return;
  const outcome=play(s,act,index);
- if(outcome?.message){message('gameError',outcome.message);return;}
+ if(outcome?.message){
+  message('gameError',outcome.message);
+  const fields=[...main.querySelectorAll('[data-game-field]')];
+  (fields.find(el=>!el.value.trim()) || fields[0])?.focus({preventScroll:true});
+  return;
+ }
  if(outcome?.done){const r={type:id,id:crypto.randomUUID(),day:day(),round:s};state.history.unshift(r);delete state.rounds[id];end(r);return;}
  update();
 }
@@ -253,4 +298,4 @@ main.addEventListener('click',e=>{
 });
 window.addEventListener('hashchange',()=>{draw();window.scrollTo(0,0);main.focus({preventScroll:true});});
 draw();
-watchUpdates();
+watchUpdates(() => dirty);
